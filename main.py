@@ -1,6 +1,11 @@
+import os
+import shutil
+import tempfile
+
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 
-from schemas import TranscriptResponse, TranscriptSegment
+from schemas import TranscriptResponse
+from transcriber import transcribe_file
 
 app = FastAPI(title="Lecture Transcription Service")
 
@@ -18,7 +23,7 @@ def transcribe(
     file: UploadFile = File(...),
 ) -> TranscriptResponse:
     filename = file.filename or ""
-    extension = filename[filename.rfind(".") :].lower() if "." in filename else ""
+    extension = os.path.splitext(filename)[1].lower()
 
     if extension not in ALLOWED_EXTENSIONS:
         allowed = ", ".join(sorted(ALLOWED_EXTENSIONS))
@@ -30,19 +35,21 @@ def transcribe(
             ),
         )
 
+    temp_path = ""
+    try:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=extension) as tmp:
+            temp_path = tmp.name
+            shutil.copyfileobj(file.file, tmp)
+
+        full_text, segments = transcribe_file(temp_path)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e)) from e
+    finally:
+        if temp_path and os.path.exists(temp_path):
+            os.remove(temp_path)
+
     return TranscriptResponse(
         lecture_id=lecture_id,
-        full_text=f"Sample transcript for uploaded file '{filename}'.",
-        segments=[
-            TranscriptSegment(
-                start_time=0.0,
-                end_time=5.0,
-                text="Welcome to this lecture.",
-            ),
-            TranscriptSegment(
-                start_time=5.0,
-                end_time=12.0,
-                text="Today we will cover the fundamentals.",
-            ),
-        ],
+        full_text=full_text,
+        segments=segments,
     )
